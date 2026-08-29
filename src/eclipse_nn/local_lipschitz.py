@@ -86,8 +86,8 @@ def get_lip_estimates(weights, center, epsilon, actv='relu', biases=None, algo='
     
     N = len(weights_np)
     
-    # Compute delta_z_norm
-    delta_z_norm2 = epsilon * np.sqrt(center.shape[0])
+    # Use epsilon directly as the local l2 radius
+    delta_z_norm2 = epsilon
     
     d0 = weights_np[0].shape[1]
     Mi = np.eye(d0)  # M0
@@ -180,18 +180,42 @@ def get_lip_estimates(weights, center, epsilon, actv='relu', biases=None, algo='
                 
                 Lambdai_CF, ci_CF, status_CF, Xiprev_CF, Mi_CF = find_good_lambdas(Wi, Winext, Miprev, alphai_CF, betai_CF, 'CF')
                 
-                if status_fast == 'Failed' or (ci_CF >= ci_fast):
+                if status_fast == 'Solved' and status_CF == 'Solved':
+                    if ci_CF >= ci_fast:
+                        print('CF is picked.')
+                        Lambdai = Lambdai_CF
+                        alphai = alphai_CF
+                        betai = betai_CF
+                        Xiprev = Xiprev_CF
+                        Mi = Mi_CF
+                        status = 'Solved'
+                    else:
+                        print('Fast is picked.')
+                        Lambdai = Lambdai_fast
+                        Xiprev = Xiprev_fast
+                        Mi = Mi_fast
+                        status = 'Solved'
+                elif status_fast == 'Solved':
+                    print('Fast is picked.')
+                    Lambdai = Lambdai_fast
+                    Xiprev = Xiprev_fast
+                    Mi = Mi_fast
+                    status = 'Solved'
+                elif status_CF == 'Solved':
                     print('CF is picked.')
                     Lambdai = Lambdai_CF
                     alphai = alphai_CF
                     betai = betai_CF
                     Xiprev = Xiprev_CF
                     Mi = Mi_CF
+                    status = 'Solved'
                 else:
-                    print('Fast is picked.')
-                    Lambdai = Lambdai_fast
-                    Xiprev = Xiprev_fast
-                    Mi = Mi_fast
+                    status = 'Failed'
+
+            if status == 'Failed':
+                ext = -1
+                print("Failed. Break.")
+                break
         
         elif status == 'Solved':
             skip = 0
@@ -202,15 +226,21 @@ def get_lip_estimates(weights, center, epsilon, actv='relu', biases=None, algo='
             skip = 1
             continue
         
-        # Check Xiprev
-        if Xiprev is not None and np.min(np.linalg.eigvals(Xiprev)) < 0:
+        # Strict numerical checks
+        Xiprev = 0.5 * (Xiprev + Xiprev.T)
+        Mi = 0.5 * (Mi + Mi.T)
+
+        if (not np.all(np.isfinite(Xiprev))) or (np.min(np.linalg.eigvalsh(Xiprev)) <= 0):
             ext = -1
             print("Xi < 0. Break.")
             break
         
-        # Check Mi
-        if Mi is not None:
-            print(f"Checking Mi: min eigenvalue = {np.min(np.linalg.eigvals(Mi))}")
+        if (not np.all(np.isfinite(Mi))) or (np.min(np.linalg.eigvalsh(Mi)) <= 0):
+            ext = -1
+            print("Mi <= 0. Break.")
+            break
+
+        print(f"Checking Mi: min eigenvalue = {np.min(np.linalg.eigvalsh(Mi))}")
     
     # Final computation
     WM = weights_np[-1]
@@ -219,11 +249,18 @@ def get_lip_estimates(weights, center, epsilon, actv='relu', biases=None, algo='
         assert np.all(np.abs(alphai - betai) < 1e-20), "Expected affine layer"
         WM = WM @ np.diag(alphai.flatten()) @ Wiprev
     
+    time_used = time.time() - start_time
+
+    if ext != 0:
+        return np.nan, time_used, ext
+
     XMprev = Mi
     fn = WM @ np.linalg.pinv(XMprev) @ WM.T
     fn = (fn + fn.T) / 2
-    Lip = np.sqrt(np.max(np.linalg.eigvals(fn)))
-    
-    time_used = time.time() - start_time
-    
-    return Lip
+    fn_max = np.max(np.linalg.eigvalsh(fn))
+    if fn_max <= 0 or not np.isfinite(fn_max):
+        return np.nan, time_used, -1
+
+    Lip = float(np.sqrt(fn_max))
+
+    return Lip, time_used, ext

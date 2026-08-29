@@ -4,10 +4,25 @@ Find good Lambda matrices for ECLipsE-Gen-Local algorithm
 import torch
 import numpy as np
 import cvxpy as cp
-from numpy.linalg import eigh
 
 
-def find_good_lambdas(Wi, Winext, Miprev, alphai, betai, algo):
+def _symmetrize(mat):
+    return 0.5 * (mat + mat.T)
+
+
+def _min_eig_sym(mat):
+    return float(np.min(np.linalg.eigvalsh(_symmetrize(mat))).real)
+
+
+def _max_eig_sym(mat):
+    return float(np.max(np.linalg.eigvalsh(_symmetrize(mat))).real)
+
+
+def _all_finite(mat):
+    return np.all(np.isfinite(mat))
+
+
+def find_good_lambdas(Wi, Winext, Miprev, alphai, betai, algo, optimization_margin=1e-8):
     """
     Find optimal Lambda matrix for a layer using specified algorithm.
     
@@ -18,6 +33,7 @@ def find_good_lambdas(Wi, Winext, Miprev, alphai, betai, algo):
         alphai: Lower slope bounds for each neuron (di,)
         betai: Upper slope bounds for each neuron (di,)
         algo: Algorithm to use ('Acc', 'Fast', or 'CF')
+        optimization_margin: Relative SDP strict-feasibility margin (default: 1e-8)
     
     Returns:
         tuple: (Lambdai, ci, status, Xiprev, Mi)
@@ -39,8 +55,14 @@ def find_good_lambdas(Wi, Winext, Miprev, alphai, betai, algo):
     if isinstance(betai, torch.Tensor):
         betai = betai.detach().cpu().numpy()
     
-    alphai = np.asarray(alphai).flatten()
-    betai = np.asarray(betai).flatten()
+    Wi = np.asarray(Wi, dtype=np.float64)
+    Winext = np.asarray(Winext, dtype=np.float64)
+    Miprev = np.asarray(Miprev, dtype=np.float64)
+    alphai = np.asarray(alphai, dtype=np.float64).flatten()
+    betai = np.asarray(betai, dtype=np.float64).flatten()
+
+    if optimization_margin < 0:
+        raise ValueError("optimization_margin must be nonnegative")
     
     diprev = Wi.shape[1]
     di = Wi.shape[0]
@@ -58,8 +80,8 @@ def find_good_lambdas(Wi, Winext, Miprev, alphai, betai, algo):
         Lambdai = np.zeros((di, di))
         ci = 0
         status = 'Skip'
-        Xiprev = None
-        Mi = None
+        Xiprev = Miprev.copy()
+        Mi = Miprev.copy()
         return Lambdai, ci, status, Xiprev, Mi
     
     if algo == 'Acc':
@@ -76,19 +98,29 @@ def find_good_lambdas(Wi, Winext, Miprev, alphai, betai, algo):
         Li_gen_active = cp.Variable(di_active, nonneg=True)
         Lambdai_active = cp.diag(Li_gen_active)
         
-        # Construct Schur complement matrix
-        top_left = Lambdai_active - ci * (Winext_active.T @ Winext_active)
+        # Construct K and target matrices (Schur form)
+        top_left = Lambdai_active
         top_right = 0.5 * Lambdai_active @ (Dalphai_active + Dbetai_active) @ Wi_active
         bottom_left = 0.5 * Wi_active.T @ (Dalphai_active + Dbetai_active) @ Lambdai_active
         bottom_right = Miprev + Wi_active.T @ Dalphai_active @ Lambdai_active @ Dbetai_active @ Wi_active
-        
-        Schur_X = cp.bmat([
+
+        K = cp.bmat([
             [top_left, top_right],
             [bottom_left, bottom_right]
         ])
+
+        Target = np.block([
+            [Winext_active.T @ Winext_active, np.zeros((di_active, diprev))],
+            [np.zeros((diprev, di_active)), np.zeros((diprev, diprev))]
+        ])
+
+        Schur_X = K - ci * Target
+        margin = optimization_margin * cp.trace(K) / K.shape[0] * np.eye(K.shape[0])
+        LMI = Schur_X - margin
+        LMI = 0.5 * (LMI + cp.transpose(LMI))
         
         constraints = [
-            Schur_X - 1e-15 * np.eye(Schur_X.shape[0]) >> 0,
+            LMI >> 0,
             ci >= 0,
             Li_gen_active >= 0
         ]
@@ -106,35 +138,49 @@ def find_good_lambdas(Wi, Winext, Miprev, alphai, betai, algo):
         if Li_gen_active.value is not None:
             Li_gen[active_idx] = Li_gen_active.value
             mean_active = np.mean(Li_gen_active.value)
-            Li_gen[fix_idx] = min(1e20, 1e2 * mean_active)
+            Li_gen[fix_idx] = 1e2 * mean_active
         else:
             status = 'Failed'
             return np.eye(di), 0, status, None, None
         
         Lambdai = np.diag(Li_gen)
-        ci_value = ci.value if ci.value is not None else 0
-        
-        # Compute Schur_X with actual values
-        Schur_X_val = Schur_X.value if Schur_X.value is not None else None
-        
+        ci_value = float(np.real(ci.value)) if ci.value is not None else 0.0
+
+        # Compute Schur_X test matrix with actual values
+        Li_active = Li_gen[active_idx]
+        Lambdai_active_val = np.diag(Li_active)
+        K_test = np.block([
+            [
+                Lambdai_active_val,
+                0.5 * Lambdai_active_val @ (Dalphai_active + Dbetai_active) @ Wi_active,
+            ],
+            [
+                0.5 * Wi_active.T @ (Dalphai_active + Dbetai_active) @ Lambdai_active_val,
+                Miprev + Wi_active.T @ Dalphai_active @ Lambdai_active_val @ Dbetai_active @ Wi_active,
+            ],
+        ])
+        Schur_X_test = _symmetrize(K_test - ci_value * Target)
+
         # Compute Xiprev and Mi
         Xiprev = Miprev + Wi.T @ Dalphai @ Lambdai @ Dbetai @ Wi
-        Xiprev = (Xiprev + Xiprev.T) / 2 + 1e-30 * np.eye(diprev)
+        Xiprev = _symmetrize(Xiprev)
         
         Mi = Lambdai - 0.25 * Lambdai @ np.diag(alphai + betai) @ Wi @ np.linalg.pinv(Xiprev) @ Wi.T @ np.diag(alphai + betai) @ Lambdai
-        Mi = (Mi + Mi.T) / 2 + 1e-30 * np.eye(di)
-        
+        Mi = _symmetrize(Mi)
+
         # Check solution quality
-        Schur_eig_min = np.min(np.linalg.eigvals(Schur_X_val)) if Schur_X_val is not None else -1
-        Mi_eig_min = np.min(np.linalg.eigvals(Mi))
-        
-        if (Schur_eig_min > -1e-6) and (ci_value >= 1e-12) and np.all(Li_gen >= 0) and (Mi_eig_min > -1e-6):
+        Schur_eig_min = _min_eig_sym(Schur_X_test)
+        Xiprev_eig_min = _min_eig_sym(Xiprev)
+        Mi_eig_min = _min_eig_sym(Mi)
+        schur_ok = _all_finite(Schur_X_test) and (Schur_eig_min > 0)
+
+        if ('Solved' in str(problem.status)) and schur_ok and \
+                _all_finite(Li_gen) and np.isfinite(ci_value) and (ci_value >= 1e-12) and np.all(Li_gen >= 0) and \
+                _all_finite(Xiprev) and (Xiprev_eig_min > 0) and \
+                _all_finite(Mi) and (Mi_eig_min > 0):
             status = 'Solved'
         else:
             status = 'Failed'
-        
-        # Clamp for numerical stability
-        Lambdai = np.minimum(1e20, Lambdai)
         
     elif algo == 'Fast':
         # Fast algorithm: use scalar lambda for all active neurons
@@ -150,19 +196,29 @@ def find_good_lambdas(Wi, Winext, Miprev, alphai, betai, algo):
         li_gen_active = cp.Variable(nonneg=True)
         Lambdai_active = li_gen_active * np.eye(di_active)
         
-        # Construct Schur complement matrix
-        top_left = Lambdai_active - ci * (Winext_active.T @ Winext_active)
+        # Construct K and target matrices (Schur form)
+        top_left = Lambdai_active
         top_right = 0.5 * Lambdai_active @ (Dalphai_active + Dbetai_active) @ Wi_active
         bottom_left = 0.5 * Wi_active.T @ (Dalphai_active + Dbetai_active) @ Lambdai_active
         bottom_right = Miprev + Wi_active.T @ Dalphai_active @ Lambdai_active @ Dbetai_active @ Wi_active
-        
-        Schur_X = cp.bmat([
+
+        K = cp.bmat([
             [top_left, top_right],
             [bottom_left, bottom_right]
         ])
+
+        Target = np.block([
+            [Winext_active.T @ Winext_active, np.zeros((di_active, diprev))],
+            [np.zeros((diprev, di_active)), np.zeros((diprev, diprev))]
+        ])
+
+        Schur_X = K - ci * Target
+        margin = optimization_margin * cp.trace(K) / K.shape[0] * np.eye(K.shape[0])
+        LMI = Schur_X - margin
+        LMI = 0.5 * (LMI + cp.transpose(LMI))
         
         constraints = [
-            Schur_X - 1e-15 * np.eye(Schur_X.shape[0]) >> 0,
+            LMI >> 0,
             ci >= 0,
             li_gen_active >= 0
         ]
@@ -176,26 +232,41 @@ def find_good_lambdas(Wi, Winext, Miprev, alphai, betai, algo):
             return np.eye(di), 0, status, None, None
         
         # Extract results
-        li_value = li_gen_active.value if li_gen_active.value is not None else 0
-        li_value = min(1e20, li_value)
+        li_value = float(np.real(li_gen_active.value)) if li_gen_active.value is not None else 0.0
         Lambdai = li_value * np.eye(di)
-        ci_value = ci.value if ci.value is not None else 0
-        
-        # Compute Schur_X with actual values
-        Schur_X_val = Schur_X.value if Schur_X.value is not None else None
-        
+        ci_value = float(np.real(ci.value)) if ci.value is not None else 0.0
+
+        # Compute Schur_X test matrix with actual values
+        Lambdai_active_val = li_value * np.eye(di_active)
+        K_test = np.block([
+            [
+                Lambdai_active_val,
+                0.5 * Lambdai_active_val @ (Dalphai_active + Dbetai_active) @ Wi_active,
+            ],
+            [
+                0.5 * Wi_active.T @ (Dalphai_active + Dbetai_active) @ Lambdai_active_val,
+                Miprev + Wi_active.T @ Dalphai_active @ Lambdai_active_val @ Dbetai_active @ Wi_active,
+            ],
+        ])
+        Schur_X_test = _symmetrize(K_test - ci_value * Target)
+
         # Compute Xiprev and Mi
         Xiprev = Miprev + Wi.T @ Dalphai @ Lambdai @ Dbetai @ Wi
-        Xiprev = (Xiprev + Xiprev.T) / 2 + 1e-30 * np.eye(diprev)
+        Xiprev = _symmetrize(Xiprev)
         
         Mi = Lambdai - 0.25 * Lambdai @ np.diag(alphai + betai) @ Wi @ np.linalg.pinv(Xiprev) @ Wi.T @ np.diag(alphai + betai) @ Lambdai
-        Mi = (Mi + Mi.T) / 2 + 1e-30 * np.eye(di)
-        
+        Mi = _symmetrize(Mi)
+
         # Check solution quality
-        Schur_eig_min = np.min(np.linalg.eigvals(Schur_X_val)) if Schur_X_val is not None else -1
-        Mi_eig_min = np.min(np.linalg.eigvals(Mi))
-        
-        if (Schur_eig_min > -1e-6) and (ci_value >= 1e-12) and (li_value >= 0) and (Mi_eig_min > -1e-6):
+        Schur_eig_min = _min_eig_sym(Schur_X_test)
+        Xiprev_eig_min = _min_eig_sym(Xiprev)
+        Mi_eig_min = _min_eig_sym(Mi)
+        schur_ok = _all_finite(Schur_X_test) and (Schur_eig_min > 0)
+
+        if ('Solved' in str(problem.status)) and schur_ok and \
+                np.isfinite(li_value) and np.isfinite(ci_value) and (ci_value >= 1e-12) and (li_value >= 0) and \
+                _all_finite(Xiprev) and (Xiprev_eig_min > 0) and \
+                _all_finite(Mi) and (Mi_eig_min > 0):
             status = 'Solved'
         else:
             status = 'Failed'
@@ -205,21 +276,41 @@ def find_good_lambdas(Wi, Winext, Miprev, alphai, betai, algo):
         
         # Compute Lambda in closed form
         mat = (Dalphai + Dbetai) @ Wi @ np.linalg.pinv(Miprev) @ Wi.T @ (Dalphai + Dbetai)
-        max_eig = np.max(np.linalg.eigvals(mat))
+        max_eig = _max_eig_sym(mat)
+        if (not np.isfinite(max_eig)) or (max_eig <= 0):
+            return np.eye(di), 0, 'Failed', None, None
         Lambdai = (2.0 / max_eig) * np.eye(di)
         
         # Compute Xiprev and Mi
         Xiprev = Miprev + Wi.T @ Dalphai @ Lambdai @ Dbetai @ Wi
-        Xiprev = (Xiprev + Xiprev.T) / 2 + 1e-30 * np.eye(diprev)
+        Xiprev = _symmetrize(Xiprev)
         
         Mi = Lambdai - 0.25 * Lambdai @ (Dalphai + Dbetai) @ Wi @ np.linalg.pinv(Xiprev) @ Wi.T @ (Dalphai + Dbetai) @ Lambdai
-        Mi = (Mi + Mi.T) / 2 + 1e-30 * np.eye(di)
+        Mi = _symmetrize(Mi)
         
         # Compute ci
         fn = Winext @ np.linalg.pinv(Mi) @ Winext.T
-        ci_value = 1.0 / np.max(np.linalg.eigvals(fn))
-        
-        status = 'Solved'
+        fn = _symmetrize(fn)
+        fn_max_eig = _max_eig_sym(fn)
+        ci_value = 1.0 / fn_max_eig if fn_max_eig > 0 else np.nan
+
+        Schur_X_test = np.block([
+            [Lambdai - ci_value * (Winext.T @ Winext), 0.5 * Lambdai @ (Dalphai + Dbetai) @ Wi],
+            [0.5 * Wi.T @ (Dalphai + Dbetai) @ Lambdai, Miprev + Wi.T @ Dalphai @ Lambdai @ Dbetai @ Wi],
+        ])
+        Schur_X_test = _symmetrize(Schur_X_test)
+        Schur_eig_min = _min_eig_sym(Schur_X_test)
+        schur_tol = 1e-14 + 1e-10 * max(1.0, np.linalg.norm(Schur_X_test, 2))
+        Xiprev_eig_min = _min_eig_sym(Xiprev)
+        Mi_eig_min = _min_eig_sym(Mi)
+
+        if _all_finite(Lambdai) and np.isfinite(ci_value) and (ci_value >= 0) and \
+                _all_finite(Schur_X_test) and (Schur_eig_min >= -schur_tol) and \
+                _all_finite(Xiprev) and (Xiprev_eig_min > 0) and \
+                _all_finite(Mi) and (Mi_eig_min > 0):
+            status = 'Solved'
+        else:
+            status = 'Failed'
     
     else:
         raise ValueError(f'Invalid algorithm: {algo}')
