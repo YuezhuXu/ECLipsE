@@ -36,15 +36,15 @@ Choose the network type and the global or local family first, then balance runti
 
 | Algorithm | Scope | Practical role | Computation |
 | --- | --- | --- | --- |
-| **ECLipsE-Fast+ / ECLipsE-Fast** | Global | Very fast first bound | Closed-form layerwise computation |
-| **ECLipsE** | Global | Tighter-bound option when more time is available | Layerwise semidefinite programming (SDP) |
+| **ECLipsE-Fast+ / ECLipsE-Fast** / **ECLipsE-ResNN-Global-CF** | Global | Very fast first bound | Closed-form layerwise computation |
+| **ECLipsE** / **ECLipsE-ResNN-Global-Fast** / **ECLipsE-ResNN-Global-Acc** | Global | Tighter-bound option when more time is available | Layerwise semidefinite programming (SDP) |
 | **ECLipsE-Gen-Local-CF** / **ECLipsE-ResNN-Local-CF** | Local | Very fast option for a limited time budget | Closed-form layerwise computation |
 | **ECLipsE-Gen-Local-Fast** / **ECLipsE-ResNN-Local-Fast** | Local | Balanced starting point | Reduced layerwise optimization |
 | **ECLipsE-Gen-Local-Acc** / **ECLipsE-ResNN-Local-Acc** | Local | Tightest-bound option in the local family | More flexible layerwise optimization |
 
 The current Python interface exposes the fast global method as `estimate("ECLipsE_Fast")`; it does not expose a separate `"ECLipsE_Fast+"` option.
 
-For ResNNs, the ECLipsE-ResNN-Local variants extend ECLipsE-Gen-Local, and **ECLipsE-ResNN-Global** offers the same CF, Fast, and Acc variants with the global slope bounds of the activation.
+The ECLipsE-ResNN variants extend these methods to ResNNs. ECLipsE-ResNN-Global has the same CF, Fast, and Acc variants as the local family, with the global slope bounds of the activation.
 
 For local analysis of both FNNs and ResNNs, the practical progression is:
 
@@ -325,7 +325,7 @@ The variants differ in how much optimization they perform at each stage:
 - **Global ECLipsE** uses semidefinite programming; **ECLipsE-Fast** uses closed-form calculations.
 - **Local ECLipsE** additionally propagates region information and refines neuronwise activation slopes.
 - **Local CF, Fast, and Acc** trade computational cost against the flexibility of the stagewise certificate.
-- **ECLipsE-ResNN** extends the global and local variants to residual networks.
+- **ECLipsE-ResNN-Global** and **ECLipsE-ResNN-Local** extend the global and local variants to residual networks, each with CF, Fast, and Acc.
 
 Local information matters because a neuron may explore only a small part of its activation function over the input region. Restricting its slope range can substantially tighten the resulting bound.
 
