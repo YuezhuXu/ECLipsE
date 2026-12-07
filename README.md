@@ -2,7 +2,7 @@
 
 Need a certified Lipschitz bound for a neural network? You may want to measure how sensitive its outputs are to input changes, analyze adversarial robustness near a particular input, or bound the behavior of neural-network controllers in learning-enabled systems.
 
-Start by choosing **where the bound should hold** and **how much computation you can afford**. ECLipsE provides global and local Lipschitz constant estimation for fully connected feedforward networks, with maintained Python and MATLAB implementations.
+Start by choosing **where the bound should hold** and **how much computation you can afford**. ECLipsE provides global and local Lipschitz constant estimation for fully connected feedforward neural networks (FNNs) and residual neural networks (ResNNs), with maintained Python and MATLAB implementations.
 
 **[Global or local?](#1-do-you-need-a-global-or-local-bound) · [Choose an algorithm](#2-choose-an-algorithm) · [Performance and runtime](#3-performance-and-runtime) · [Quick start](#4-run-your-first-bound-in-python) · [MATLAB](#5-use-matlab) · [How it works](#6-what-does-eclipse-actually-do) · [Papers and reproduction](#papers-and-citations)**
 
@@ -11,7 +11,7 @@ Start by choosing **where the bound should hold** and **how much computation you
 
 ## 1. Do you need a global or local bound?
 
-A neural network Lipschitz bound limits how much the output can change when the input changes. For a network $f$, an upper bound $L$ satisfies
+A neural network Lipschitz bound limits how much the output can change when the input changes. For a network $f$, either an FNN or a ResNN, an upper bound $L$ satisfies
 
 $$
 \lVert f(x)-f(y)\rVert_2 \leq L\lVert x-y\rVert_2
@@ -32,19 +32,21 @@ These bounds can support sensitivity analysis, neural network verification, reac
 
 ## 2. Choose an algorithm
 
-Choose the global or local family first, then balance runtime against certificate tightness.
+Choose the network type and the global or local family first, then balance runtime against certificate tightness.
 
 | Algorithm | Scope | Practical role | Computation |
 | --- | --- | --- | --- |
 | **ECLipsE-Fast+ / ECLipsE-Fast** | Global | Very fast first bound | Closed-form layerwise computation |
 | **ECLipsE** | Global | Tighter-bound option when more time is available | Layerwise semidefinite programming (SDP) |
-| **ECLipsE-Gen-Local-CF** | Local | Very fast option for a limited time budget | Closed-form layerwise computation |
-| **ECLipsE-Gen-Local-Fast** | Local | Balanced starting point | Reduced layerwise optimization |
-| **ECLipsE-Gen-Local-Acc** | Local | Tightest-bound option in the local family | More flexible layerwise optimization |
+| **ECLipsE-Gen-Local-CF** / **ECLipsE-ResNN-Local-CF** | Local | Very fast option for a limited time budget | Closed-form layerwise computation |
+| **ECLipsE-Gen-Local-Fast** / **ECLipsE-ResNN-Local-Fast** | Local | Balanced starting point | Reduced layerwise optimization |
+| **ECLipsE-Gen-Local-Acc** / **ECLipsE-ResNN-Local-Acc** | Local | Tightest-bound option in the local family | More flexible layerwise optimization |
 
 The current Python interface exposes the fast global method as `estimate("ECLipsE_Fast")`; it does not expose a separate `"ECLipsE_Fast+"` option.
 
-For local analysis, the practical progression is:
+For ResNNs, the ECLipsE-ResNN-Local variants extend ECLipsE-Gen-Local, and **ECLipsE-ResNN-Global** offers the same CF, Fast, and Acc variants with the global slope bounds of the activation.
+
+For local analysis of both FNNs and ResNNs, the practical progression is:
 
 ```mermaid
 flowchart LR
@@ -134,6 +136,8 @@ The Python implementation prints layer progress but does not return intermediate
 You do not have to rely only on benchmark times from our machine—the layerwise structure lets you assess the cost on yours.
 
 ## 4. Run your first bound in Python
+
+The Python package currently covers FNNs. ResNN support will be available soon. Until then, use the MATLAB implementation in [Section 5](#5-use-matlab).
 
 ### Install the package
 
@@ -306,17 +310,22 @@ addpath(fullfile('Matlab_implementation', 'ECLipsE_ResNN'));
 
 Both functions accept `'Acc'`, `'Fast'`, or `'CF'`. The global version uses the global slope bounds of the activation at every hidden layer. The `'Acc'` and `'Fast'` variants require CVX with SDPT3.
 
+`weights` and `biases` describe the branch $f$ in the same way as for an FNN. `A` is $d_N \times d_0$ and `B` is $d_N \times d_N$, where $d_0$ is the input dimension and $d_N$ is the output dimension of $f$. A runnable example on a small random ResNN is in [`demo/demo_ECLipsE_ResNN.m`](demo/demo_ECLipsE_ResNN.m).
+
 ## 6. What does ECLipsE actually do?
 
 Many optimization-based approaches to Lipschitz constant estimation formulate a large network-level problem. As the network grows deeper, solving that problem can become expensive.
 
 ECLipsE exploits the cascade structure of feedforward networks. It processes the network layer by layer and composes the resulting certificates, replacing a large network-level calculation with smaller stagewise calculations. This enables scalability with network depth, with approximately linear depth dependence when layer widths and stage costs are comparable.
 
+For a ResNN, the skip connection bypasses the cascade. ECLipsE-ResNN processes the feedforward branch layer by layer in the same way and accounts for the skip connection with a residual-aware certificate at the final stage.
+
 The variants differ in how much optimization they perform at each stage:
 
 - **Global ECLipsE** uses semidefinite programming; **ECLipsE-Fast** uses closed-form calculations.
 - **Local ECLipsE** additionally propagates region information and refines neuronwise activation slopes.
 - **Local CF, Fast, and Acc** trade computational cost against the flexibility of the stagewise certificate.
+- **ECLipsE-ResNN** extends the global and local variants to residual networks.
 
 Local information matters because a neuron may explore only a small part of its activation function over the input region. Restricting its slope range can substantially tighten the resulting bound.
 
