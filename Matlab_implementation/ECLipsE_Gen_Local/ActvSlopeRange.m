@@ -2,7 +2,7 @@ function [slope_low, slope_high] = ActvSlopeRange(actType, z_ranges)
 % ActvSlopeRange   Strict analytic slope bounds for activations
 %
 % [slope_low, slope_high] = ActvSlopeRange(actType, z_ranges)
-%   actType    = 'relu' | 'sigmoid' | 'tanh' | 'leakyrelu' | 'elu' | 'swish' | 'softplus'
+%   actType    = 'relu' | 'sigmoid' | 'tanh' | 'leakyrelu' | 'elu' | 'silu' | 'swish' | 'softplus'
 %   z_ranges   = N×2 array, each row = [z_min, z_max]
 %
 % Outputs:
@@ -58,72 +58,28 @@ for i = 1:N
                 slope_low(i)  = elu_a*exp(z_min);
                 slope_high(i) = 1;
             end
-        case 'silu'
-            % SiLU: x * sigmoid(x)
+        case {'silu', 'swish'}
+            % SiLU (swish): x * sigmoid(x)
             sigmoid = @(x) 1 ./ (1 + exp(-x));
             
             % SiLU derivative: sigmoid(x) * (1 + x * (1 - sigmoid(x)))
             silu_deriv = @(x) sigmoid(x) .* (1 + x .* (1 - sigmoid(x)));
             
-            if z_max <= z_min % degenerate/point interval
-                s = silu_deriv(z_min);
-                slope_low(i) = s;
-                slope_high(i) = s;
-            else
-                % Evaluate endpoints
-                dmin = silu_deriv(z_min);
-                dmax = silu_deriv(z_max);
-                
-                % Find critical points by solving silu_deriv'(x) = 0
-                % Second derivative of SiLU:
-                silu_deriv2 = @(x) sigmoid(x) .* (1 - sigmoid(x)) .* (2 + x .* (1 - 2.*sigmoid(x)));
-                
-                % Find critical points in the interior
-                critical_points = [];
-                
-                % Use multiple starting points to find all critical points
-                n_starts = 10;
-                start_points = linspace(z_min, z_max, n_starts);
-                
-                opts = optimset('Display','off','TolX',1e-12,'TolFun',1e-12);
-                
-                for j = 1:length(start_points)
-                    try
-                        % Find where second derivative is zero (critical points of first derivative)
-                        cp = fzero(silu_deriv2, start_points(j), opts);
-                        if cp >= z_min && cp <= z_max
-                            % Check if this is a new critical point
-                            if isempty(critical_points) || all(abs(critical_points - cp) > 1e-10)
-                                critical_points = [critical_points, cp];
-                            end
-                        end
-                    catch
-                        % fzero failed, continue
-                    end
-                end
-                
-                % Evaluate derivative at all critical points
-                all_points = [z_min, z_max];
-                if ~isempty(critical_points)
-                    all_points = [all_points, critical_points];
-                end
-                
-                all_values = silu_deriv(all_points);
-                
-                slope_low(i) = min(all_values);
-                slope_high(i) = max(all_values);
+            % The derivative has exactly two critical points, its global
+            % minimum at -z_star and its global maximum at z_star, where
+            % z_star solves x * tanh(x/2) = 2
+            z_star = 2.399357280515468;
+            
+            all_values = silu_deriv([z_min, z_max]);
+            if z_min <= -z_star && -z_star <= z_max
+                all_values(end+1) = silu_deriv(-z_star) - 1e-12;
             end
-    
-            case 'swish'
-                sig = @(z) 1./(1+exp(-z));
-                swish_prime = @(z) sig(z) + z.*sig(z).*(1 - sig(z));
-    
-                slope_low(i)  = min(swish_prime(z_min), swish_prime(z_max));
-                if (z_min <= 1.2785) && (z_max >= 1.2785)
-                    slope_high(i) = 1.1; % known global maximum at z~1.2785
-                else
-                    slope_high(i) = max(swish_prime(z_min), swish_prime(z_max));
-                end
+            if z_min <= z_star && z_star <= z_max
+                all_values(end+1) = silu_deriv(z_star) + 1e-12;
+            end
+            
+            slope_low(i) = min(all_values);
+            slope_high(i) = max(all_values);
 
         case 'softplus'
             sig = @(z) 1./(1+exp(-z));

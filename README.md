@@ -293,6 +293,19 @@ addpath(fullfile('Matlab_implementation', 'ECLipsE_Gen_Local', 'utils'));
 
 Change `'Fast'` to `'CF'` or `'Acc'` to use the other local variants. The SDP-based MATLAB variants require [CVX](https://cvxr.com/cvx/).
 
+For a residual neural network $g(z) = Az + Bf(z)$ with a feedforward branch $f$, also provide the skip matrix `A` and the branch matrix `B`:
+
+```matlab
+addpath(fullfile('Matlab_implementation', 'ECLipsE_ResNN'));
+
+[L, alphas, betas, time_used, info] = ECLipsE_ResNN_Local( ...
+    weights, biases, A, B, 'relu', center, epsilon, 'Fast');
+[L_global, time_global, info_global] = ECLipsE_ResNN_Global( ...
+    weights, A, B, 'relu', 'Fast');
+```
+
+Both functions accept `'Acc'`, `'Fast'`, or `'CF'`. The global version uses the global slope bounds of the activation at every hidden layer. The `'Acc'` and `'Fast'` variants require CVX with SDPT3.
+
 ## 6. What does ECLipsE actually do?
 
 Many optimization-based approaches to Lipschitz constant estimation formulate a large network-level problem. As the network grows deeper, solving that problem can become expensive.
@@ -353,6 +366,10 @@ url={https://openreview.net/forum?id=CuqnFjeu5a}
 ```
 
 </details>
+
+### Local Lipschitz estimation of residual networks
+
+Yuezhu Xu and S. Sivaranjani, **“Scalable and Accurate Local Lipschitz Estimation of Residual Neural Networks,”** AAAI 2027.
 
 ## Reproducing the papers
 
@@ -428,6 +445,16 @@ Generated files are placed under:
 
 ```text
 ECLipsE_Gen_Local_paper/datasets/
+```
+
+### Residual neural networks — AAAI 2027
+
+The implementation and the code for generating the random and MNIST residual networks are under [`ResNN_paper/`](ResNN_paper/). Its [README](ResNN_paper/README.md) lists the requirements and the steps for reproducing every result and figure, including the appendix.
+
+Generated files are placed under:
+
+```text
+ResNN_paper/datasets/
 ```
 
 ## License
