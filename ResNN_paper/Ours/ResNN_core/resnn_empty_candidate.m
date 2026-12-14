@@ -1,0 +1,45 @@
+function cand = resnn_empty_candidate()
+%RESNN_EMPTY_CANDIDATE Create a uniform candidate record.
+
+cand.valid = false;
+cand.failure_reason = '';
+cand.mode = '';
+cand.selected_variant = '';
+cand.selection_reason = '';
+cand.Lambda = [];
+cand.Lambda_scaled = [];
+cand.X = [];
+cand.R = [];
+cand.Gamma = [];
+cand.Omega = [];
+cand.Psi = [];
+cand.K = [];
+cand.M = [];
+cand.Mnext = [];
+cand.alpha = [];
+cand.beta = [];
+cand.c = NaN;
+cand.c_solver = NaN;
+cand.cvx_status = '';
+cand.solver_ok = false;
+cand.manual_certificate_ok = false;
+cand.okM = false;
+cand.okPsi = false;
+cand.min_eig_X = NaN;
+cand.min_eig_M = NaN;
+cand.min_eig_Mnext = NaN;
+cand.min_eig_K = NaN;
+cand.psd_tolerance_K = NaN;
+cand.F = NaN;
+cand.tau_prefix = NaN;
+cand.eta = NaN;
+cand.Qg = [];
+cand.lambda_max_Qg = NaN;
+cand.Lip = NaN;
+cand.min_eig_Psi = NaN;
+cand.psd_tolerance = NaN;
+cand.psd_tolerance_Psi = NaN;
+cand.selected_terminal_path = '';
+cand.solve_info = struct();
+cand.fallback = struct();
+end

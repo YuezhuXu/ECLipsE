@@ -14,10 +14,8 @@ function [global_low, global_high] = ActvSlopeRange_one_global(actType)
             global_low = 0; global_high = 1;
         case 'elu'
             global_low = 0; global_high = elu_a;
-        case 'silu'
-            global_low = -0.0734; global_high = 1.1;
-        case 'swish'
-            global_low = 0; global_high = 1.1;
+        case {'silu', 'swish'}
+            global_low = -0.0998393201289; global_high = 1.0998393201289;
         case 'softplus'
             global_low = 0; global_high = 1;
         otherwise
