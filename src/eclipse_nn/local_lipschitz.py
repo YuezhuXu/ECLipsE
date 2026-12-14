@@ -214,6 +214,11 @@ def get_lip_estimates(weights, center, epsilon, actv='relu', biases=None, algo='
                 else:
                     status = 'Failed'
 
+            if status == 'Skip':
+                print("Affine layer. Directly merge with the next layer.")
+                skip = 1
+                continue
+
             if status == 'Failed':
                 ext = -1
                 print("Failed. Break.")
