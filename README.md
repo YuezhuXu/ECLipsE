@@ -137,7 +137,7 @@ You do not have to rely only on benchmark times from our machine—the layerwise
 
 ## 4. Run your first bound in Python
 
-The Python package currently covers FNNs. ResNN support will be available soon. Until then, use the MATLAB implementation in [Section 5](#5-use-matlab).
+The Python package supports both fully connected feedforward networks (FNNs) and residual networks (ResNNs) of the form $g(z)=Az+Bf(z)$.
 
 ### Install the package
 
@@ -153,7 +153,7 @@ cd ECLipsE
 pip install -r requirements.txt
 ```
 
-The package uses PyTorch, NumPy, SciPy, and CVXPY. The Python SDP routines use the SCS solver through CVXPY.
+The package uses PyTorch, NumPy, SciPy, and CVXPY. The FNN SDP routine uses SCS. ResNN SDP variants prefer CLARABEL when installed and fall back to SCS.
 
 ### Step 1: Define or load a PyTorch model
 
@@ -271,6 +271,38 @@ print("Local Acc bound:", L_acc)
 Keep the model, center, and epsilon fixed when comparing algorithms. Smaller valid bounds provide tighter sensitivity certificates for the same region.
 
 Additional examples are available under [`demo/`](demo/).
+
+### Estimate a residual-network bound
+
+The residual estimator covers $g(z)=Az+Bf(z)$, where `weights` and `biases` describe the feedforward branch and its final layer is affine. The branch uses the same supported activation between each pair of linear layers. `A` has shape `(branch_output, input)` and `B` has shape `(branch_output, branch_output)`.
+
+Pass the branch matrices directly:
+
+```python
+import numpy as np
+from eclipse_nn import LipConstEstimator
+
+estimator = LipConstEstimator(
+    weights=weights,
+    biases=biases,
+    A=A,
+    B=B,
+    activation="relu",
+)
+
+L_global, global_time, global_info = estimator.estimate_resnn_global(algo="Fast")
+L_local, local_time, local_info = estimator.estimate_resnn_local(
+    center=np.zeros(A.shape[1]),
+    epsilon=0.1,  # Euclidean-ball radius
+    algo="CF",
+)
+```
+
+Both methods return `(bound, elapsed_seconds, info)`. Supported variants are `"CF"`, `"Fast"`, and `"Acc"`; `"CF"` is closed-form, while the other variants use CVXPY semidefinite programs with certified fallback behavior. Local ResNN `epsilon` is the Euclidean radius (unlike the coordinatewise convention documented for the existing FNN `estimate_gen_local` API).
+
+Alternatively, `LipConstEstimator(model=model)` extracts ResNNs that expose `branch`, `A`, and `B` attributes, with the branch represented by `Linear` layers separated by one shared supported activation. See [`demo/demo_rnn.py`](demo/demo_rnn.py), which loads the MATLAB-derived sample at [`demo/sampleweights/npz/resnn_lyr02n20_elu.npz`](demo/sampleweights/npz/resnn_lyr02n20_elu.npz).
+
+The implementation keeps the FNN estimator unchanged and organizes residual certificate logic under `src/eclipse_nn/resnn_core/`: activation slope bounds, numerical helpers, closed-form multipliers, hidden-stage solvers, terminal-stage solvers, and the estimator class are separate modules. `LipConstEstimator` owns model/data dispatch, while `extract_model_info.py` preserves FNN extraction and adds a dedicated ResNN extractor. `eclipse_nn.resnn` remains a compatibility re-export.
 
 ## 5. Use MATLAB
 

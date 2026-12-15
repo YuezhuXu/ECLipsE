@@ -79,9 +79,13 @@ def get_lip_estimates(weights, center, epsilon, actv='relu', biases=None, algo='
     if biases is None:
         biases_np = [np.zeros((w.shape[0], 1)) for w in weights_np]
     else:
+        if len(biases) != len(weights):
+            raise ValueError("biases must contain one entry per weight matrix.")
         biases_np = []
-        for b in biases:
-            if isinstance(b, torch.Tensor):
+        for w, b in zip(weights_np, biases):
+            if b is None:
+                biases_np.append(np.zeros((w.shape[0], 1)))
+            elif isinstance(b, torch.Tensor):
                 biases_np.append(b.detach().cpu().numpy().reshape(-1, 1))
             else:
                 biases_np.append(np.asarray(b).reshape(-1, 1))
