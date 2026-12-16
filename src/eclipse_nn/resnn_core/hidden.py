@@ -32,10 +32,10 @@ def _hidden_closed_form(
         metric, weight, alpha, beta
     )
     eigenvalues = np.linalg.eigvalsh(
-        multiplier * (np.eye(weight.shape[0]) - 0.25 * multiplier * transformed)
+        multiplier @ (np.eye(weight.shape[0]) - 0.25 * multiplier @ transformed)
     )
     next_metric = _symmetric(
-        multiplier * (np.eye(weight.shape[0]) - 0.25 * multiplier * transformed)
+        multiplier @ (np.eye(weight.shape[0]) - 0.25 * multiplier @ transformed)
     )
     if not np.all(np.isfinite(eigenvalues)) or np.min(eigenvalues) <= 0.0:
         raise ValueError("The reconstructed hidden CF metric is not positive definite.")
