@@ -300,7 +300,7 @@ L_local, local_time, local_info = estimator.estimate_resnn_local(
 
 Both methods return `(bound, elapsed_seconds, info)`. Supported variants are `"CF"`, `"Fast"`, and `"Acc"`; `"CF"` is closed-form, while the other variants use CVXPY semidefinite programs with certified fallback behavior. Local ResNN `epsilon` is the Euclidean radius (unlike the coordinatewise convention documented for the existing FNN `estimate_gen_local` API).
 
-Alternatively, `LipConstEstimator(model=model)` extracts ResNNs that expose `branch`, `A`, and `B` attributes, with the branch represented by `Linear` layers separated by one shared supported activation. See [`demo/demo_rnn.py`](demo/demo_rnn.py), which loads the MATLAB-derived sample at [`demo/sampleweights/npz/resnn_lyr02n20_elu.npz`](demo/sampleweights/npz/resnn_lyr02n20_elu.npz).
+Alternatively, `LipConstEstimator(model=model)` extracts ResNNs that expose `branch`, `A`, and `B` attributes, with the branch represented by `Linear` layers separated by one shared supported activation. See [`demo/demo_resnn.py`](demo/demo_resnn.py), which loads the MATLAB-derived sample at [`demo/sampleweights/npz/resnn_lyr02n20_elu.npz`](demo/sampleweights/npz/resnn_lyr02n20_elu.npz).
 
 The implementation keeps the FNN estimator unchanged and organizes residual certificate logic under `src/eclipse_nn/resnn_core/`: activation slope bounds, numerical helpers, closed-form multipliers, hidden-stage solvers, terminal-stage solvers, and the estimator class are separate modules. `LipConstEstimator` owns model/data dispatch, while `extract_model_info.py` preserves FNN extraction and adds a dedicated ResNN extractor. `eclipse_nn.resnn` remains a compatibility re-export.
 
